@@ -3,6 +3,16 @@ package com.simplephone.launcher;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.TimePickerDialog;
+import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.view.Gravity;
+import android.widget.HorizontalScrollView;
+import android.widget.SeekBar;
+import java.util.Locale;
 import android.app.role.RoleManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -37,6 +47,22 @@ public class AdminActivity extends Activity {
     private EditText pinField;
     private TextView statusText;
     private LinearLayout col;
+
+    // colours
+    private int clockColorSel;
+    private final int[] slotColorSel = new int[Prefs.SLOTS];
+
+    // volumes
+    private SeekBar ringBar, alarmBar;
+
+    // alarms
+    private final CheckBox[] alarmOn = new CheckBox[Prefs.ALARMS];
+    private final int[] alarmHour = new int[Prefs.ALARMS];
+    private final int[] alarmMinute = new int[Prefs.ALARMS];
+    private final Button[] alarmTime = new Button[Prefs.ALARMS];
+    private final CheckBox[][] alarmDayBoxes = new CheckBox[Prefs.ALARMS][7];
+    private final EditText[] alarmLabels = new EditText[Prefs.ALARMS];
+    private static final String[] DAY_NAMES = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,12 +114,33 @@ public class AdminActivity extends Activity {
             row.addView(pick, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2f));
             row.addView(clear, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
             col.addView(row, Ui.wrap());
+            label("Button colour", 16, 0xFFBDBDBD);
+            slotColorSel[i] = Prefs.slotColor(this, i);
+            swatches(Ui.BUTTON_CHOICES, slotColorSel[i], color -> slotColorSel[slot] = color);
         }
 
+        heading("Clock colour");
+        clockColorSel = Prefs.clockColor(this);
+        swatches(Ui.CLOCK_CHOICES, clockColorSel, color -> clockColorSel = color);
+
+        heading("Alarms");
+        label("Tick an alarm to turn it on. No days ticked = rings once.", 16, 0xFFBDBDBD);
+        for (int i = 0; i < Prefs.ALARMS; i++) addAlarmRow(i);
+
+        heading("Volume");
+        label("Phone calls (earpiece) always stay at maximum.", 16, 0xFFBDBDBD);
+        ringBar = volumeBar("Ring volume", Prefs.ringVolume(this));
+        button("Test ring volume (3 seconds)", v -> testSound(RingtoneManager.TYPE_RINGTONE,
+                AudioManager.STREAM_RING, ringBar.getProgress()));
+        alarmBar = volumeBar("Alarm volume", Prefs.alarmVolume(this));
+        button("Test alarm volume (3 seconds)", v -> testSound(RingtoneManager.TYPE_ALARM,
+                AudioManager.STREAM_ALARM, alarmBar.getProgress()));
+
         heading("Options");
-        cb24 = check("24-hour clock (off = AM/PM)", Prefs.use24h(this));
+        cb24 = check("24-hour clock", Prefs.use24h(this));
         cbSpeaker = check("Always use loudspeaker on calls", Prefs.loudspeaker(this));
-        cbVolume = check("Lock call & ring volume at MAXIMUM", Prefs.lockVolume(this));
+        cbVolume = check("Lock the volumes (call at maximum, ring and alarm as set above)",
+                Prefs.lockVolume(this));
         cbKiosk = check("Full lock: block notifications, settings and other apps "
                 + "(needs the one-time computer setup, see README)", Prefs.kiosk(this));
 
@@ -159,8 +206,156 @@ public class AdminActivity extends Activity {
         }
         Prefs.setPin(this, pin);
         Prefs.setOptions(this, cb24.isChecked(), cbSpeaker.isChecked(), cbVolume.isChecked(), cbKiosk.isChecked());
+        Prefs.setClockColor(this, clockColorSel);
+        for (int i = 0; i < Prefs.SLOTS; i++) Prefs.setSlotColor(this, i, slotColorSel[i]);
+        Prefs.setVolumes(this, ringBar.getProgress(), alarmBar.getProgress());
+        for (int i = 0; i < Prefs.ALARMS; i++) {
+            int days = 0;
+            for (int d = 0; d < 7; d++) if (alarmDayBoxes[i][d].isChecked()) days |= 1 << d;
+            Prefs.setAlarm(this, i, alarmOn[i].isChecked(), alarmHour[i], alarmMinute[i], days,
+                    alarmLabels[i].getText().toString());
+        }
+        Alarms.scheduleAll(this);
         VolumeGuard.maxOut(this);
         return true;
+    }
+
+    // ---------- colours ----------
+
+    private interface ColorPicked { void picked(int color); }
+
+    /** A row of colour squares; the chosen one gets a thick white frame. */
+    private void swatches(int[] colors, int selected, ColorPicked onPick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.addView(row);
+        int size = Ui.dp(this, 44), m = Ui.dp(this, 4);
+        List<View> views = new ArrayList<>();
+        for (int color : colors) {
+            View v = new View(this);
+            v.setBackground(swatchShape(color, color == selected));
+            v.setOnClickListener(x -> {
+                for (int k = 0; k < views.size(); k++) {
+                    views.get(k).setBackground(swatchShape(colors[k], views.get(k) == x));
+                }
+                onPick.picked(color);
+            });
+            views.add(v);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMargins(m, m, m, m);
+            row.addView(v, lp);
+        }
+        col.addView(hs, Ui.wrap());
+    }
+
+    private GradientDrawable swatchShape(int color, boolean selected) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(Ui.dp(this, 8));
+        d.setStroke(Ui.dp(this, selected ? 5 : 1), selected ? Ui.WHITE : 0xFF666666);
+        return d;
+    }
+
+    // ---------- volume ----------
+
+    private SeekBar volumeBar(String title, int value) {
+        TextView t = label(title + ": " + value + "%", 18, Ui.WHITE);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(100);
+        bar.setProgress(value);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                t.setText(title + ": " + p + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        LinearLayout.LayoutParams lp = Ui.wrap();
+        lp.height = Ui.dp(this, 48);
+        col.addView(bar, lp);
+        return bar;
+    }
+
+    private Ringtone testing;
+
+    private void testSound(int type, int stream, int percent) {
+        if (testing != null) testing.stop();
+        AudioManager am = getSystemService(AudioManager.class);
+        try {
+            am.setStreamVolume(stream, VolumeGuard.levelFor(am, stream, percent), 0);
+        } catch (Exception ignored) {
+        }
+        testing = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(type));
+        if (testing == null) return;
+        testing.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(stream == AudioManager.STREAM_ALARM
+                        ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .build());
+        testing.play();
+        final Ringtone r = testing;
+        col.postDelayed(r::stop, 3000);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (testing != null) testing.stop();
+    }
+
+    // ---------- alarms ----------
+
+    private void addAlarmRow(int i) {
+        alarmHour[i] = Prefs.alarmHour(this, i);
+        alarmMinute[i] = Prefs.alarmMinute(this, i);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        alarmOn[i] = new CheckBox(this);
+        alarmOn[i].setText("Alarm " + (i + 1));
+        alarmOn[i].setTextColor(Ui.WHITE);
+        alarmOn[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        alarmOn[i].setChecked(Prefs.alarmOn(this, i));
+        alarmTime[i] = new Button(this);
+        alarmTime[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        alarmTime[i].setText(timeText(alarmHour[i], alarmMinute[i]));
+        alarmTime[i].setOnClickListener(v -> new TimePickerDialog(this, (tp, h, m) -> {
+            alarmHour[i] = h;
+            alarmMinute[i] = m;
+            alarmTime[i].setText(timeText(h, m));
+            alarmOn[i].setChecked(true);
+        }, alarmHour[i], alarmMinute[i], cb24 != null ? cb24.isChecked() : Prefs.use24h(this)).show());
+        top.addView(alarmOn[i], new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(alarmTime[i], new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams tl = Ui.wrap();
+        tl.topMargin = Ui.dp(this, 12);
+        col.addView(top, tl);
+
+        LinearLayout days = new LinearLayout(this);
+        days.setOrientation(LinearLayout.HORIZONTAL);
+        int mask = Prefs.alarmDays(this, i);
+        // Show Monday first: Mo Tu We Th Fr Sa Su
+        int[] order = {1, 2, 3, 4, 5, 6, 0};
+        for (int d : order) {
+            CheckBox cb = new CheckBox(this);
+            cb.setText(DAY_NAMES[d]);
+            cb.setTextColor(Ui.WHITE);
+            cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            cb.setChecked((mask & (1 << d)) != 0);
+            alarmDayBoxes[i][d] = cb;
+            days.addView(cb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        col.addView(days, Ui.wrap());
+        alarmLabels[i] = field("Label (e.g. Take medicine)", Prefs.alarmLabel(this, i),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+    }
+
+    private String timeText(int h, int m) {
+        boolean h24 = cb24 != null ? cb24.isChecked() : Prefs.use24h(this);
+        if (h24) return String.format(Locale.US, "%02d:%02d", h, m);
+        int h12 = h % 12 == 0 ? 12 : h % 12;
+        return String.format(Locale.US, "%d:%02d %s", h12, m, h < 12 ? "AM" : "PM");
     }
 
     private void updateStatus() {

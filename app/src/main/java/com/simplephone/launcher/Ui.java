@@ -28,6 +28,17 @@ final class Ui {
             0xFF1565C0, 0xFF2E7D32, 0xFF6A1B9A, 0xFF00695C, 0xFF5D4037, 0xFF283593
     };
 
+    /** Choices for the clock colour (all bright, for black background). */
+    static final int[] CLOCK_CHOICES = {
+            0xFFFFD600, 0xFFFFFFFF, 0xFF76FF03, 0xFF00E5FF, 0xFFFF9100, 0xFFFF80AB
+    };
+
+    /** Choices for speed-dial buttons (all dark enough for white text). */
+    static final int[] BUTTON_CHOICES = {
+            0xFF1565C0, 0xFF2E7D32, 0xFF6A1B9A, 0xFF00695C, 0xFF5D4037,
+            0xFF283593, 0xFFAD1457, 0xFFE65100, 0xFF424242, 0xFFB71C1C
+    };
+
     private Ui() {}
 
     static int dp(Context c, float v) {

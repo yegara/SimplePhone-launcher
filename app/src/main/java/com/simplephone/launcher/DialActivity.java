@@ -37,7 +37,7 @@ public class DialActivity extends Activity {
         numberField.setHint("Number");
         root.addView(numberField, Ui.wrap());
 
-        TextView call = Ui.bigButton(this, "📞  CALL", Ui.GREEN, Ui.WHITE);
+        TextView call = Ui.bigButton(this, "CALL", Ui.GREEN, Ui.WHITE);
         Ui.onClick(call, v -> {
             if (CallHelper.call(this, numberField.getText().toString())) finish();
         });

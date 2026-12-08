@@ -139,7 +139,7 @@ public class InCallActivity extends Activity implements CallManager.Listener {
         }
         boolean speaker = isSpeakerOn();
         if (speakerBtn != null) {
-            speakerBtn.setText(speaker ? "🔊 LOUDSPEAKER\nis ON" : "🔈 LOUDSPEAKER\nis OFF");
+            speakerBtn.setText(speaker ? "LOUDSPEAKER\nis ON" : "LOUDSPEAKER\nis OFF");
         }
         setProximity(st == Call.STATE_ACTIVE && !speaker);
     }
@@ -171,7 +171,7 @@ public class InCallActivity extends Activity implements CallManager.Listener {
             buttons.addView(answer, Ui.weight(true, 2f, m));
             buttons.addView(decline, Ui.weight(true, 1f, m));
         } else if (newMode == MODE_ACTIVE) {
-            speakerBtn = Ui.bigButton(this, "🔈 LOUDSPEAKER", Ui.BLUE, Ui.WHITE);
+            speakerBtn = Ui.bigButton(this, "LOUDSPEAKER", Ui.BLUE, Ui.WHITE);
             Ui.onClick(speakerBtn, v -> toggleSpeaker());
             TextView end = Ui.bigButton(this, "END CALL", Ui.RED, Ui.WHITE);
             Ui.onClick(end, v -> {

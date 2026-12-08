@@ -36,8 +36,8 @@ import java.util.List;
  * and big speed-dial buttons. Hold the clock for 3 seconds for the family settings.
  */
 public class HomeActivity extends Activity implements CallManager.Listener {
-    private TextClock clock, ampm, date;
-    private TextView battery, callBanner, missedText;
+    private TextClock clock, date;
+    private TextView battery, alarmLine, callBanner, missedText;
     private LinearLayout missedRow, grid;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable askPinRunnable = this::askPin;
@@ -59,16 +59,13 @@ public class HomeActivity extends Activity implements CallManager.Listener {
 
         // --- Clock: fills its area, yellow on black ---
         clock = new TextClock(this);
-        clock.setTextColor(Ui.YELLOW);
+        clock.setTextColor(Prefs.clockColor(this));
         clock.setGravity(Gravity.CENTER);
         clock.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         clock.setMaxLines(1);
         clock.setIncludeFontPadding(false);
         clock.setAutoSizeTextTypeUniformWithConfiguration(40, 400, 2, TypedValue.COMPLEX_UNIT_SP);
         root.addView(clock, Ui.weight(true, 3.2f, 0));
-
-        ampm = smallClock(40, Ui.YELLOW);
-        root.addView(ampm, Ui.wrap());
 
         date = smallClock(34, Ui.WHITE);
         date.setFormat12Hour("EEEE\nd MMMM yyyy");
@@ -82,6 +79,13 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         battery.setPadding(m, m, m, m);
         root.addView(battery, Ui.wrap());
 
+        alarmLine = new TextView(this);
+        alarmLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        alarmLine.setTextColor(Ui.WHITE);
+        alarmLine.setGravity(Gravity.CENTER);
+        alarmLine.setTypeface(Typeface.DEFAULT_BOLD);
+        root.addView(alarmLine, Ui.wrap());
+
         // Holding the clock or date for 3 seconds opens the PIN box (for family only).
         View.OnTouchListener hold = (v, e) -> {
             int a = e.getActionMasked();
@@ -94,7 +98,7 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         date.setOnTouchListener(hold);
 
         // --- "You are on a call" banner ---
-        callBanner = Ui.bigButton(this, "📞 ON A CALL – TAP TO RETURN", Ui.GREEN, Ui.WHITE);
+        callBanner = Ui.bigButton(this, "ON A CALL – TAP TO RETURN", Ui.GREEN, Ui.WHITE);
         Ui.onClick(callBanner, v -> startActivity(new Intent(this, InCallActivity.class)));
         LinearLayout.LayoutParams cbl = Ui.wrap();
         cbl.height = Ui.dp(this, 90);
@@ -149,6 +153,10 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         super.onResume();
         applyClockFormat();
         buildSpeedDial();
+        Alarms.scheduleAll(this);
+        String next = Alarms.nextText(this);
+        alarmLine.setText(next);
+        alarmLine.setVisibility(next.isEmpty() ? View.GONE : View.VISIBLE);
         refreshMissed();
         onCallStateChanged();
         CallManager.addListener(this);
@@ -188,17 +196,10 @@ public class HomeActivity extends Activity implements CallManager.Listener {
     }
 
     private void applyClockFormat() {
-        if (Prefs.use24h(this)) {
-            clock.setFormat12Hour("HH:mm");
-            clock.setFormat24Hour("HH:mm");
-            ampm.setVisibility(View.GONE);
-        } else {
-            clock.setFormat12Hour("h:mm");
-            clock.setFormat24Hour("h:mm");
-            ampm.setFormat12Hour("a");
-            ampm.setFormat24Hour("a");
-            ampm.setVisibility(View.VISIBLE);
-        }
+        String fmt = Prefs.use24h(this) ? "HH:mm" : "h:mm";
+        clock.setFormat12Hour(fmt);
+        clock.setFormat24Hour(fmt);
+        clock.setTextColor(Prefs.clockColor(this));
     }
 
     private void buildSpeedDial() {
@@ -227,8 +228,8 @@ public class HomeActivity extends Activity implements CallManager.Listener {
                 int k = r * cols + c;
                 if (k < n) {
                     final int slot = filled.get(k);
-                    TextView b = Ui.bigButton(this, "📞 " + Prefs.name(this, slot),
-                            Ui.SLOT_COLORS[slot % Ui.SLOT_COLORS.length], Ui.WHITE);
+                    TextView b = Ui.bigButton(this, Prefs.name(this, slot),
+                            Prefs.slotColor(this, slot), Ui.WHITE);
                     Ui.onClick(b, v -> CallHelper.call(this, Prefs.number(this, slot)));
                     row.addView(b, Ui.weight(false, 1f, m));
                 } else {
@@ -265,7 +266,7 @@ public class HomeActivity extends Activity implements CallManager.Listener {
             battery.setTextColor(Ui.WHITE);
             battery.setBackgroundColor(Ui.RED);
         } else {
-            battery.setText("Battery " + pct + "%" + (charging ? "  ⚡ charging" : ""));
+            battery.setText("Battery " + pct + "%" + (charging ? " (charging)" : ""));
             battery.setTextColor(0xFFBDBDBD);
             battery.setBackgroundColor(Color.TRANSPARENT);
         }

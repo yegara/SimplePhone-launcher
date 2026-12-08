@@ -12,8 +12,9 @@ import android.os.Looper;
 import android.provider.Settings;
 
 /**
- * Keeps the call (earpiece) volume and the ringer volume at maximum.
- * Whenever anything changes the volume, it is put straight back.
+ * Locks the volumes: the call (earpiece) volume always at maximum, and the ring and alarm
+ * volumes at the levels chosen in family settings. Whenever anything changes them,
+ * they are put straight back.
  */
 final class VolumeGuard {
     private static ContentObserver observer;
@@ -21,25 +22,33 @@ final class VolumeGuard {
 
     private VolumeGuard() {}
 
+    /** Puts every locked volume back to its chosen level. */
     static void maxOut(Context c) {
         if (!Prefs.lockVolume(c)) return;
         AudioManager am = c.getSystemService(AudioManager.class);
         if (am == null) return;
-        setMax(am, AudioManager.STREAM_VOICE_CALL);
-        setMax(am, AudioManager.STREAM_RING);
+        setPercent(am, AudioManager.STREAM_VOICE_CALL, 100);
+        int ring = Prefs.ringVolume(c);
+        setPercent(am, AudioManager.STREAM_RING, ring);
+        setPercent(am, AudioManager.STREAM_ALARM, Prefs.alarmVolume(c));
         try {
-            if (am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) {
-                am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
-            }
+            int wanted = ring > 0 ? AudioManager.RINGER_MODE_NORMAL : AudioManager.RINGER_MODE_VIBRATE;
+            if (am.getRingerMode() != wanted) am.setRingerMode(wanted);
         } catch (SecurityException ignored) {
             // Do Not Disturb is on and we were not given access to change it.
         }
     }
 
-    private static void setMax(AudioManager am, int stream) {
+    static int levelFor(AudioManager am, int stream, int percent) {
+        int max = am.getStreamMaxVolume(stream);
+        if (percent <= 0) return 0;
+        return Math.max(1, Math.round(max * percent / 100f));
+    }
+
+    private static void setPercent(AudioManager am, int stream, int percent) {
         try {
-            int max = am.getStreamMaxVolume(stream);
-            if (am.getStreamVolume(stream) != max) am.setStreamVolume(stream, max, 0);
+            int level = levelFor(am, stream, percent);
+            if (am.getStreamVolume(stream) != level) am.setStreamVolume(stream, level, 0);
         } catch (Exception ignored) {
         }
     }

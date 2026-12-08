@@ -39,6 +39,39 @@ final class Prefs {
                 .apply();
     }
 
+    // ---- colours ----
+    static int clockColor(Context c) { return sp(c).getInt("clockColor", Ui.YELLOW); }
+    static void setClockColor(Context c, int color) { sp(c).edit().putInt("clockColor", color).apply(); }
+
+    static int slotColor(Context c, int i) {
+        return sp(c).getInt("slotColor" + i, Ui.SLOT_COLORS[i % Ui.SLOT_COLORS.length]);
+    }
+    static void setSlotColor(Context c, int i, int color) { sp(c).edit().putInt("slotColor" + i, color).apply(); }
+
+    // ---- volumes (percent of maximum); the call earpiece volume always stays at maximum ----
+    static int ringVolume(Context c) { return sp(c).getInt("ringVolume", 100); }
+    static int alarmVolume(Context c) { return sp(c).getInt("alarmVolume", 100); }
+    static void setVolumes(Context c, int ring, int alarm) {
+        sp(c).edit().putInt("ringVolume", ring).putInt("alarmVolume", alarm).apply();
+    }
+
+    // ---- alarms ----
+    static final int ALARMS = 5;
+    static boolean alarmOn(Context c, int i) { return sp(c).getBoolean("alarmOn" + i, false); }
+    static int alarmHour(Context c, int i) { return sp(c).getInt("alarmHour" + i, 7); }
+    static int alarmMinute(Context c, int i) { return sp(c).getInt("alarmMinute" + i, 0); }
+    /** Bit 0 = Sunday … bit 6 = Saturday. 0 means "once". */
+    static int alarmDays(Context c, int i) { return sp(c).getInt("alarmDays" + i, 0); }
+    static String alarmLabel(Context c, int i) { return sp(c).getString("alarmLabel" + i, ""); }
+
+    static void setAlarm(Context c, int i, boolean on, int hour, int minute, int days, String label) {
+        sp(c).edit().putBoolean("alarmOn" + i, on).putInt("alarmHour" + i, hour)
+                .putInt("alarmMinute" + i, minute).putInt("alarmDays" + i, days)
+                .putString("alarmLabel" + i, label.trim()).apply();
+    }
+
+    static void setAlarmOn(Context c, int i, boolean on) { sp(c).edit().putBoolean("alarmOn" + i, on).apply(); }
+
     // ---- last missed call, shown as a big banner on the home screen ----
     static String missedName(Context c) { return sp(c).getString("missedName", ""); }
     static String missedNumber(Context c) { return sp(c).getString("missedNumber", ""); }
