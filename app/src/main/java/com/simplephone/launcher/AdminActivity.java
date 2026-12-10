@@ -4,188 +4,431 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
-import android.graphics.drawable.GradientDrawable;
-import android.media.AudioAttributes;
-import android.media.AudioManager;
-import android.media.Ringtone;
-import android.media.RingtoneManager;
-import android.view.Gravity;
-import android.widget.HorizontalScrollView;
-import android.widget.SeekBar;
-import java.util.Locale;
 import android.app.role.RoleManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.ContactsContract;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
-/** Family settings (behind the PIN): speed-dial contacts, options and one-time setup steps. */
+/**
+ * Family settings (behind the PIN). Organised in sections:
+ * Setup status, Contacts, Alarms, Sound and calls, Appearance, Security, Advanced.
+ */
 public class AdminActivity extends Activity {
     private static final int REQ_ROLE = 50, REQ_PERMS = 60, REQ_PICK = 100;
 
+    // look
+    private static final int BG = 0xFF0F0F10;
+    private static final int CARD = 0xFF1C1C1E;
+    private static final int FIELD = 0xFF2C2C2E;
+    private static final int LINE = 0xFF3A3A3C;
+    private static final int TEXT2 = 0xFFA1A1A6;
+    private static final int OK = 0xFF34C759;
+    private static final int BAD = 0xFFFF453A;
+    private static final String[] DAY_NAMES = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
+    private static final String[] DAY_LONG = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+
+    private LinearLayout col;
+    private LinearLayout statusCard;
+
+    // contacts
     private final EditText[] names = new EditText[Prefs.SLOTS];
     private final EditText[] numbers = new EditText[Prefs.SLOTS];
-    private CheckBox cb24, cbSpeaker, cbVolume, cbKiosk;
-    private EditText pinField;
-    private TextView statusText;
-    private LinearLayout col;
-
-    // colours
-    private int clockColorSel;
     private final int[] slotColorSel = new int[Prefs.SLOTS];
-
-    // volumes
-    private SeekBar ringBar, alarmBar;
+    private final TextView[] contactTitle = new TextView[Prefs.SLOTS];
+    private final TextView[] contactSub = new TextView[Prefs.SLOTS];
+    private final View[] contactDot = new View[Prefs.SLOTS];
 
     // alarms
-    private final CheckBox[] alarmOn = new CheckBox[Prefs.ALARMS];
+    private final Switch[] alarmOn = new Switch[Prefs.ALARMS];
     private final int[] alarmHour = new int[Prefs.ALARMS];
     private final int[] alarmMinute = new int[Prefs.ALARMS];
-    private final Button[] alarmTime = new Button[Prefs.ALARMS];
-    private final CheckBox[][] alarmDayBoxes = new CheckBox[Prefs.ALARMS][7];
+    private final boolean[][] alarmDays = new boolean[Prefs.ALARMS][7];
     private final EditText[] alarmLabels = new EditText[Prefs.ALARMS];
-    private static final String[] DAY_NAMES = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
+    private final TextView[] alarmTitle = new TextView[Prefs.ALARMS];
+    private final TextView[] alarmSub = new TextView[Prefs.ALARMS];
+    private final TextView[] alarmTimeBtn = new TextView[Prefs.ALARMS];
+
+    // options
+    private Switch sw24, swSpeaker, swVolume, swKiosk;
+    private SeekBar ringBar, alarmBar;
+    private int clockColorSel;
+    private EditText pinField;
+    private Ringtone testing;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // While family settings are open, the full lock is paused (so setup dialogs can open).
-        // It comes back on SAVE & CLOSE, or by itself after 10 minutes.
         Kiosk.pause(this, 10 * 60 * 1000L);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        root.setFitsSystemWindows(true);
+
+        // ---- top bar ----
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(20), dp(16), dp(12), dp(8));
+        TextView title = text("Family settings", 28, Color.WHITE, true);
+        bar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView cancel = pill("Cancel", FIELD);
+        cancel.setOnClickListener(v -> confirmDiscard());
+        bar.addView(cancel);
+        root.addView(bar, Ui.wrap());
+
+        // ---- scrolling content ----
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF111111);
-        sv.setFitsSystemWindows(true);
         col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        int p = Ui.dp(this, 16);
-        col.setPadding(p, p, p, p * 3);
+        col.setPadding(dp(16), 0, dp(16), dp(24));
         sv.addView(col);
+        root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        heading("Family settings");
-        statusText = label("", 18, Ui.YELLOW);
+        buildStatus();
+        buildContacts();
+        buildAlarms();
+        buildSound();
+        buildAppearance();
+        buildSecurity();
+        buildAdvanced();
 
-        heading("One-time setup");
-        button("1. Make this the HOME screen", v ->
-                startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)));
-        button("2. Make this the PHONE app (big answer screen)", v -> requestDialerRole());
-        button("3. Allow calls, contacts & notifications", v -> requestPerms());
-        button("4. Allow volume control during Do Not Disturb", v ->
-                startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
-        button("5. Close pop-ups when locked: Accessibility > Simple Phone > On", v ->
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        // ---- save bar ----
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setPadding(dp(16), dp(10), dp(16), dp(14));
+        bottom.setBackgroundColor(CARD);
+        TextView save = Ui.bigButton(this, "SAVE", Ui.GREEN, Ui.WHITE);
+        save.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+        save.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        Ui.onClick(save, v -> {
+            if (save()) {
+                Kiosk.pauseUntil = 0;
+                Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
+                finish();
+            }
+        });
+        bottom.addView(save, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(60)));
+        root.addView(bottom, Ui.wrap());
 
-        heading("Speed-dial buttons");
-        label("Fill in up to 6 people. Empty ones are hidden.", 16, 0xFFBDBDBD);
+        setContentView(root);
+    }
+
+    // =====================================================================
+    // Sections
+    // =====================================================================
+
+    private void buildStatus() {
+        statusCard = section("Setup", "Each item should be green. Tap a red one to fix it.");
+    }
+
+    private void updateStatus() {
+        statusCard.removeAllViews();
+        RoleManager rm = getSystemService(RoleManager.class);
+        boolean dialer = rm != null && rm.isRoleHeld(RoleManager.ROLE_DIALER);
+        ResolveInfo ri = getPackageManager().resolveActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY);
+        boolean home = ri != null && getPackageName().equals(ri.activityInfo.packageName);
+        android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+        boolean dnd = nm != null && nm.isNotificationPolicyAccessGranted();
+
+        statusRow("Home screen", "Simple Phone shows when Home is pressed", home,
+                v -> startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)));
+        statusRow("Phone app", "Big answer screen and locked call volume", dialer,
+                v -> requestDialerRole());
+        statusRow("Permissions", "Calls, contacts and notifications", missingPerms().isEmpty(),
+                v -> requestPerms());
+        statusRow("Close pop-ups when locked", "Accessibility › Simple Phone › On",
+                PopupCloser.instance != null,
+                v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        statusRow("Volume in Do Not Disturb", "Lets the app keep the ringer on", dnd,
+                v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
+        statusRow("Full lock (optional)", Kiosk.isOwner(this)
+                        ? "Set up" : "Needs the one-time computer setup (README)",
+                Kiosk.isOwner(this), null);
+    }
+
+    private void buildContacts() {
+        LinearLayout card = section("Contacts", "Shown after Dad taps CALL. Empty ones are hidden.");
         for (int i = 0; i < Prefs.SLOTS; i++) {
             final int slot = i;
-            label("Button " + (i + 1), 20, Ui.WHITE).setTypeface(Typeface.DEFAULT_BOLD);
-            names[i] = field("Name (e.g. Mary)", Prefs.name(this, i), InputType.TYPE_CLASS_TEXT
-                    | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-            numbers[i] = field("Phone number", Prefs.number(this, i), InputType.TYPE_CLASS_PHONE);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            Button pick = new Button(this);
-            pick.setText("Pick from contacts");
+            if (i > 0) divider(card);
+            slotColorSel[i] = Prefs.slotColor(this, i);
+
+            LinearLayout header = new LinearLayout(this);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(0, dp(12), 0, dp(12));
+            contactDot[i] = new View(this);
+            contactDot[i].setBackground(circle(slotColorSel[i]));
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(28), dp(28));
+            dl.rightMargin = dp(14);
+            header.addView(contactDot[i], dl);
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            contactTitle[i] = text("", 18, Color.WHITE, true);
+            contactSub[i] = text("", 14, TEXT2, false);
+            texts.addView(contactTitle[i]);
+            texts.addView(contactSub[i]);
+            header.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView arrow = text("›", 26, TEXT2, false);
+            header.addView(arrow);
+            card.addView(header, Ui.wrap());
+
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(0, 0, 0, dp(12));
+            body.setVisibility(View.GONE);
+            card.addView(body, Ui.wrap());
+            header.setOnClickListener(v -> toggle(body, arrow));
+
+            names[i] = field(body, "Name", Prefs.name(this, i),
+                    InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+            numbers[i] = field(body, "Phone number", Prefs.number(this, i), InputType.TYPE_CLASS_PHONE);
+            TextWatcher w = watcher(() -> updateContactHeader(slot));
+            names[i].addTextChangedListener(w);
+            numbers[i].addTextChangedListener(w);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setPadding(0, dp(8), 0, dp(4));
+            TextView pick = pill("Pick from contacts", FIELD);
             pick.setOnClickListener(v -> startActivityForResult(
                     new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI),
                     REQ_PICK + slot));
-            Button clear = new Button(this);
-            clear.setText("Clear");
+            TextView clear = pill("Clear", FIELD);
             clear.setOnClickListener(v -> {
                 names[slot].setText("");
                 numbers[slot].setText("");
             });
-            row.addView(pick, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2f));
-            row.addView(clear, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            col.addView(row, Ui.wrap());
-            label("Button colour", 16, 0xFFBDBDBD);
-            slotColorSel[i] = Prefs.slotColor(this, i);
-            swatches(Ui.BUTTON_CHOICES, slotColorSel[i], color -> slotColorSel[slot] = color);
+            actions.addView(pick, spaced());
+            actions.addView(clear, spaced());
+            body.addView(actions, Ui.wrap());
+
+            small(body, "Button colour");
+            swatches(body, Ui.BUTTON_CHOICES, slotColorSel[i], color -> {
+                slotColorSel[slot] = color;
+                contactDot[slot].setBackground(circle(color));
+            });
+            updateContactHeader(i);
         }
+    }
 
-        heading("Clock colour");
-        clockColorSel = Prefs.clockColor(this);
-        swatches(Ui.CLOCK_CHOICES, clockColorSel, color -> clockColorSel = color);
+    private void updateContactHeader(int i) {
+        String n = names[i].getText().toString().trim();
+        String num = numbers[i].getText().toString().trim();
+        contactTitle[i].setText(n.isEmpty() ? "Button " + (i + 1) + " (empty)" : n);
+        contactTitle[i].setTextColor(n.isEmpty() ? TEXT2 : Color.WHITE);
+        contactSub[i].setText(num.isEmpty() ? "Tap to add a person" : num);
+    }
 
-        heading("Alarms");
-        label("Tick an alarm to turn it on. No days ticked = rings once.", 16, 0xFFBDBDBD);
-        for (int i = 0; i < Prefs.ALARMS; i++) addAlarmRow(i);
+    private void buildAlarms() {
+        LinearLayout card = section("Alarms", "Rings with a giant STOP button. No days ticked = rings once.");
+        for (int i = 0; i < Prefs.ALARMS; i++) {
+            final int a = i;
+            if (i > 0) divider(card);
+            alarmHour[i] = Prefs.alarmHour(this, i);
+            alarmMinute[i] = Prefs.alarmMinute(this, i);
+            int mask = Prefs.alarmDays(this, i);
+            for (int d = 0; d < 7; d++) alarmDays[i][d] = (mask & (1 << d)) != 0;
 
-        heading("Volume");
-        label("Phone calls (earpiece) always stay at maximum.", 16, 0xFFBDBDBD);
-        ringBar = volumeBar("Ring volume", Prefs.ringVolume(this));
-        button("Test ring volume (3 seconds)", v -> testSound(RingtoneManager.TYPE_RINGTONE,
+            LinearLayout header = new LinearLayout(this);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(0, dp(12), 0, dp(12));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            alarmTitle[i] = text("", 26, Color.WHITE, true);
+            alarmSub[i] = text("", 14, TEXT2, false);
+            texts.addView(alarmTitle[i]);
+            texts.addView(alarmSub[i]);
+            header.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            alarmOn[i] = styledSwitch(Prefs.alarmOn(this, i));
+            alarmOn[i].setOnCheckedChangeListener((b, on) -> updateAlarmHeader(a));
+            header.addView(alarmOn[i]);
+            card.addView(header, Ui.wrap());
+
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(0, 0, 0, dp(12));
+            body.setVisibility(View.GONE);
+            card.addView(body, Ui.wrap());
+            header.setOnClickListener(v -> body.setVisibility(
+                    body.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+
+            alarmTimeBtn[i] = pill("", FIELD);
+            alarmTimeBtn[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+            alarmTimeBtn[i].setOnClickListener(v -> new TimePickerDialog(this, (tp, h, m) -> {
+                alarmHour[a] = h;
+                alarmMinute[a] = m;
+                alarmOn[a].setChecked(true);
+                updateAlarmHeader(a);
+            }, alarmHour[a], alarmMinute[a], sw24 != null ? sw24.isChecked() : Prefs.use24h(this)).show());
+            small(body, "Time");
+            body.addView(alarmTimeBtn[i], Ui.wrap());
+
+            small(body, "Repeat on");
+            LinearLayout days = new LinearLayout(this);
+            int[] order = {1, 2, 3, 4, 5, 6, 0}; // Monday first
+            for (int d : order) {
+                TextView chip = text(DAY_NAMES[d], 15, Color.WHITE, true);
+                chip.setGravity(Gravity.CENTER);
+                chip.setBackground(chipBg(alarmDays[i][d]));
+                chip.setOnClickListener(v -> {
+                    alarmDays[a][d] = !alarmDays[a][d];
+                    chip.setBackground(chipBg(alarmDays[a][d]));
+                    updateAlarmHeader(a);
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                lp.setMargins(dp(2), 0, dp(2), 0);
+                days.addView(chip, lp);
+            }
+            body.addView(days, Ui.wrap());
+
+            alarmLabels[i] = field(body, "Label (e.g. Take medicine)", Prefs.alarmLabel(this, i),
+                    InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            alarmLabels[i].addTextChangedListener(watcher(() -> updateAlarmHeader(a)));
+            updateAlarmHeader(i);
+        }
+    }
+
+    private void updateAlarmHeader(int i) {
+        String t = timeText(alarmHour[i], alarmMinute[i]);
+        alarmTitle[i].setText(t);
+        alarmTitle[i].setTextColor(alarmOn[i].isChecked() ? Color.WHITE : TEXT2);
+        alarmTimeBtn[i].setText(t);
+        StringBuilder days = new StringBuilder();
+        int count = 0;
+        for (int d = 0; d < 7; d++) if (alarmDays[i][d]) count++;
+        if (count == 0) days.append("Once");
+        else if (count == 7) days.append("Every day");
+        else if (count == 5 && !alarmDays[i][0] && !alarmDays[i][6]) days.append("Mon–Fri");
+        else {
+            int[] order = {1, 2, 3, 4, 5, 6, 0};
+            for (int d : order) {
+                if (alarmDays[i][d]) {
+                    if (days.length() > 0) days.append(", ");
+                    days.append(DAY_LONG[d]);
+                }
+            }
+        }
+        String label = alarmLabels[i] == null ? "" : alarmLabels[i].getText().toString().trim();
+        String state = alarmOn[i].isChecked() ? "" : "Off · ";
+        alarmSub[i].setText(state + days + (label.isEmpty() ? "" : " · " + label));
+    }
+
+    private void buildSound() {
+        LinearLayout card = section("Sound and calls", "Volumes are locked at these levels.");
+        ringBar = slider(card, "Ring volume", Prefs.ringVolume(this));
+        TextView testRing = pill("Test ring (3 s)", FIELD);
+        testRing.setOnClickListener(v -> testSound(RingtoneManager.TYPE_RINGTONE,
                 AudioManager.STREAM_RING, ringBar.getProgress()));
-        alarmBar = volumeBar("Alarm volume", Prefs.alarmVolume(this));
-        button("Test alarm volume (3 seconds)", v -> testSound(RingtoneManager.TYPE_ALARM,
+        card.addView(testRing, leftWrap());
+        divider(card);
+        alarmBar = slider(card, "Alarm volume", Prefs.alarmVolume(this));
+        TextView testAlarm = pill("Test alarm (3 s)", FIELD);
+        testAlarm.setOnClickListener(v -> testSound(RingtoneManager.TYPE_ALARM,
                 AudioManager.STREAM_ALARM, alarmBar.getProgress()));
+        card.addView(testAlarm, leftWrap());
+        divider(card);
+        swVolume = switchRow(card, "Lock volumes",
+                "Call earpiece always at maximum; ring and alarm as set above", Prefs.lockVolume(this));
+        divider(card);
+        swSpeaker = switchRow(card, "Always use loudspeaker", "Every call starts on speaker",
+                Prefs.loudspeaker(this));
+    }
 
-        heading("Options");
-        cb24 = check("24-hour clock", Prefs.use24h(this));
-        cbSpeaker = check("Always use loudspeaker on calls", Prefs.loudspeaker(this));
-        cbVolume = check("Lock the volumes (call at maximum, ring and alarm as set above)",
-                Prefs.lockVolume(this));
-        cbKiosk = check("Full lock: block notifications, settings and other apps "
-                + "(needs the one-time computer setup, see README)", Prefs.kiosk(this));
+    private void buildAppearance() {
+        LinearLayout card = section("Appearance", null);
+        small(card, "Clock colour");
+        clockColorSel = Prefs.clockColor(this);
+        swatches(card, Ui.CLOCK_CHOICES, clockColorSel, color -> clockColorSel = color);
+        divider(card);
+        sw24 = switchRow(card, "24-hour clock", "Off shows 5:19 instead of 17:19", Prefs.use24h(this));
+        sw24.setOnCheckedChangeListener((b, on) -> {
+            for (int i = 0; i < Prefs.ALARMS; i++) updateAlarmHeader(i);
+        });
+    }
 
-        label("Family PIN (at least 4 digits)", 18, Ui.WHITE);
-        pinField = field("PIN", Prefs.pin(this), InputType.TYPE_CLASS_NUMBER);
+    private void buildSecurity() {
+        LinearLayout card = section("Security", "Hold the clock for 3 seconds to open this screen.");
+        small(card, "Family PIN (at least 4 digits)");
+        pinField = field(card, "PIN", Prefs.pin(this), InputType.TYPE_CLASS_NUMBER);
+        divider(card);
+        swKiosk = switchRow(card, "Full lock",
+                "Blocks notifications, settings and other apps (needs the computer setup)",
+                Prefs.kiosk(this));
+    }
 
-        heading("Other");
-        button("Open Android settings (lock pauses 10 min)", v -> {
+    private void buildAdvanced() {
+        LinearLayout card = section("Advanced", null);
+        actionRow(card, "Open Android settings", "The lock pauses for 10 minutes", v -> {
             save();
             startActivity(new Intent(Settings.ACTION_SETTINGS));
         });
         if (Kiosk.isOwner(this)) {
-            button("Remove full lock completely", v -> new AlertDialog.Builder(this)
-                    .setTitle("Remove full lock?")
-                    .setMessage("The phone will no longer be locked to this app. "
-                            + "You need the computer setup again to turn it back on.")
-                    .setPositiveButton("Remove", (d, w) -> {
-                        Kiosk.removeOwner(this);
-                        updateStatus();
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show());
+            divider(card);
+            actionRow(card, "Remove full lock completely", "Needed before uninstalling the app",
+                    v -> new AlertDialog.Builder(this)
+                            .setTitle("Remove full lock?")
+                            .setMessage("The phone will no longer be locked to this app. "
+                                    + "You need the computer setup again to turn it back on.")
+                            .setPositiveButton("Remove", (d, w) -> {
+                                Kiosk.removeOwner(this);
+                                updateStatus();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show());
         }
-
-        TextView done = Ui.bigButton(this, "SAVE & CLOSE", Ui.GREEN, Ui.WHITE);
-        Ui.onClick(done, v -> {
-            if (save()) {
-                Kiosk.pauseUntil = 0;
-                finish();
-            }
-        });
-        LinearLayout.LayoutParams dl = Ui.wrap();
-        dl.height = Ui.dp(this, 80);
-        dl.topMargin = Ui.dp(this, 24);
-        col.addView(done, dl);
-
-        setContentView(sv);
+        TextView version = text("Simple Phone " + versionName(), 13, TEXT2, false);
+        version.setGravity(Gravity.CENTER);
+        version.setPadding(0, dp(16), 0, 0);
+        col.addView(version, Ui.wrap());
     }
+
+    // =====================================================================
+    // Life cycle
+    // =====================================================================
 
     @Override
     protected void onResume() {
         super.onResume();
         updateStatus();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (testing != null) testing.stop();
     }
 
     @SuppressWarnings("deprecation")
@@ -197,6 +440,18 @@ public class AdminActivity extends Activity {
         }
     }
 
+    private void confirmDiscard() {
+        new AlertDialog.Builder(this)
+                .setTitle("Close without saving?")
+                .setMessage("Changes made on this screen will be lost.")
+                .setPositiveButton("Close", (d, w) -> {
+                    Kiosk.pauseUntil = 0;
+                    finish();
+                })
+                .setNegativeButton("Keep editing", null)
+                .show();
+    }
+
     private boolean save() {
         String pin = pinField.getText().toString().trim();
         if (pin.length() < 4) {
@@ -205,15 +460,15 @@ public class AdminActivity extends Activity {
         }
         for (int i = 0; i < Prefs.SLOTS; i++) {
             Prefs.setContact(this, i, names[i].getText().toString(), numbers[i].getText().toString());
+            Prefs.setSlotColor(this, i, slotColorSel[i]);
         }
         Prefs.setPin(this, pin);
-        Prefs.setOptions(this, cb24.isChecked(), cbSpeaker.isChecked(), cbVolume.isChecked(), cbKiosk.isChecked());
+        Prefs.setOptions(this, sw24.isChecked(), swSpeaker.isChecked(), swVolume.isChecked(), swKiosk.isChecked());
         Prefs.setClockColor(this, clockColorSel);
-        for (int i = 0; i < Prefs.SLOTS; i++) Prefs.setSlotColor(this, i, slotColorSel[i]);
         Prefs.setVolumes(this, ringBar.getProgress(), alarmBar.getProgress());
         for (int i = 0; i < Prefs.ALARMS; i++) {
             int days = 0;
-            for (int d = 0; d < 7; d++) if (alarmDayBoxes[i][d].isChecked()) days |= 1 << d;
+            for (int d = 0; d < 7; d++) if (alarmDays[i][d]) days |= 1 << d;
             Prefs.setAlarm(this, i, alarmOn[i].isChecked(), alarmHour[i], alarmMinute[i], days,
                     alarmLabels[i].getText().toString());
         }
@@ -222,159 +477,9 @@ public class AdminActivity extends Activity {
         return true;
     }
 
-    // ---------- colours ----------
-
-    private interface ColorPicked { void picked(int color); }
-
-    /** A row of colour squares; the chosen one gets a thick white frame. */
-    private void swatches(int[] colors, int selected, ColorPicked onPick) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.addView(row);
-        int size = Ui.dp(this, 44), m = Ui.dp(this, 4);
-        List<View> views = new ArrayList<>();
-        for (int color : colors) {
-            View v = new View(this);
-            v.setBackground(swatchShape(color, color == selected));
-            v.setOnClickListener(x -> {
-                for (int k = 0; k < views.size(); k++) {
-                    views.get(k).setBackground(swatchShape(colors[k], views.get(k) == x));
-                }
-                onPick.picked(color);
-            });
-            views.add(v);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
-            lp.setMargins(m, m, m, m);
-            row.addView(v, lp);
-        }
-        col.addView(hs, Ui.wrap());
-    }
-
-    private GradientDrawable swatchShape(int color, boolean selected) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(Ui.dp(this, 8));
-        d.setStroke(Ui.dp(this, selected ? 5 : 1), selected ? Ui.WHITE : 0xFF666666);
-        return d;
-    }
-
-    // ---------- volume ----------
-
-    private SeekBar volumeBar(String title, int value) {
-        TextView t = label(title + ": " + value + "%", 18, Ui.WHITE);
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(100);
-        bar.setProgress(value);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                t.setText(title + ": " + p + "%");
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) { }
-            @Override public void onStopTrackingTouch(SeekBar s) { }
-        });
-        LinearLayout.LayoutParams lp = Ui.wrap();
-        lp.height = Ui.dp(this, 48);
-        col.addView(bar, lp);
-        return bar;
-    }
-
-    private Ringtone testing;
-
-    private void testSound(int type, int stream, int percent) {
-        if (testing != null) testing.stop();
-        AudioManager am = getSystemService(AudioManager.class);
-        try {
-            am.setStreamVolume(stream, VolumeGuard.levelFor(am, stream, percent), 0);
-        } catch (Exception ignored) {
-        }
-        testing = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(type));
-        if (testing == null) return;
-        testing.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(stream == AudioManager.STREAM_ALARM
-                        ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                .build());
-        testing.play();
-        final Ringtone r = testing;
-        col.postDelayed(r::stop, 3000);
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (testing != null) testing.stop();
-    }
-
-    // ---------- alarms ----------
-
-    private void addAlarmRow(int i) {
-        alarmHour[i] = Prefs.alarmHour(this, i);
-        alarmMinute[i] = Prefs.alarmMinute(this, i);
-
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        alarmOn[i] = new CheckBox(this);
-        alarmOn[i].setText("Alarm " + (i + 1));
-        alarmOn[i].setTextColor(Ui.WHITE);
-        alarmOn[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        alarmOn[i].setChecked(Prefs.alarmOn(this, i));
-        alarmTime[i] = new Button(this);
-        alarmTime[i].setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        alarmTime[i].setText(timeText(alarmHour[i], alarmMinute[i]));
-        alarmTime[i].setOnClickListener(v -> new TimePickerDialog(this, (tp, h, m) -> {
-            alarmHour[i] = h;
-            alarmMinute[i] = m;
-            alarmTime[i].setText(timeText(h, m));
-            alarmOn[i].setChecked(true);
-        }, alarmHour[i], alarmMinute[i], cb24 != null ? cb24.isChecked() : Prefs.use24h(this)).show());
-        top.addView(alarmOn[i], new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        top.addView(alarmTime[i], new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams tl = Ui.wrap();
-        tl.topMargin = Ui.dp(this, 12);
-        col.addView(top, tl);
-
-        LinearLayout days = new LinearLayout(this);
-        days.setOrientation(LinearLayout.HORIZONTAL);
-        int mask = Prefs.alarmDays(this, i);
-        // Show Monday first: Mo Tu We Th Fr Sa Su
-        int[] order = {1, 2, 3, 4, 5, 6, 0};
-        for (int d : order) {
-            CheckBox cb = new CheckBox(this);
-            cb.setText(DAY_NAMES[d]);
-            cb.setTextColor(Ui.WHITE);
-            cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            cb.setChecked((mask & (1 << d)) != 0);
-            alarmDayBoxes[i][d] = cb;
-            days.addView(cb, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        }
-        col.addView(days, Ui.wrap());
-        alarmLabels[i] = field("Label (e.g. Take medicine)", Prefs.alarmLabel(this, i),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-    }
-
-    private String timeText(int h, int m) {
-        boolean h24 = cb24 != null ? cb24.isChecked() : Prefs.use24h(this);
-        if (h24) return String.format(Locale.US, "%02d:%02d", h, m);
-        int h12 = h % 12 == 0 ? 12 : h % 12;
-        return String.format(Locale.US, "%d:%02d %s", h12, m, h < 12 ? "AM" : "PM");
-    }
-
-    private void updateStatus() {
-        RoleManager rm = getSystemService(RoleManager.class);
-        boolean dialer = rm != null && rm.isRoleHeld(RoleManager.ROLE_DIALER);
-        ResolveInfo ri = getPackageManager().resolveActivity(
-                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-                PackageManager.MATCH_DEFAULT_ONLY);
-        boolean home = ri != null && getPackageName().equals(ri.activityInfo.packageName);
-        boolean perms = missingPerms().isEmpty();
-        statusText.setText(
-                "Home screen: " + (home ? "YES ✔" : "NO – do step 1") + "\n"
-                        + "Phone app: " + (dialer ? "YES ✔" : "NO – do step 2") + "\n"
-                        + "Permissions: " + (perms ? "YES ✔" : "NO – do step 3") + "\n"
-                        + "Close pop-ups: " + (PopupCloser.instance != null ? "YES ✔" : "NO – do step 5") + "\n"
-                        + "Full lock: " + (Kiosk.isOwner(this) ? "set up ✔" : "not set up (optional)"));
-    }
+    // =====================================================================
+    // Permissions and roles
+    // =====================================================================
 
     private List<String> missingPerms() {
         List<String> want = new ArrayList<>();
@@ -390,11 +495,7 @@ public class AdminActivity extends Activity {
 
     private void requestPerms() {
         List<String> missing = missingPerms();
-        if (missing.isEmpty()) {
-            Toast.makeText(this, "Already allowed ✔", Toast.LENGTH_SHORT).show();
-        } else {
-            requestPermissions(missing.toArray(new String[0]), REQ_PERMS);
-        }
+        if (!missing.isEmpty()) requestPermissions(missing.toArray(new String[0]), REQ_PERMS);
     }
 
     @SuppressWarnings("deprecation")
@@ -402,9 +503,7 @@ public class AdminActivity extends Activity {
         RoleManager rm = getSystemService(RoleManager.class);
         if (rm == null || !rm.isRoleAvailable(RoleManager.ROLE_DIALER)) {
             Toast.makeText(this, "This phone does not allow changing the phone app", Toast.LENGTH_LONG).show();
-        } else if (rm.isRoleHeld(RoleManager.ROLE_DIALER)) {
-            Toast.makeText(this, "Already the phone app ✔", Toast.LENGTH_SHORT).show();
-        } else {
+        } else if (!rm.isRoleHeld(RoleManager.ROLE_DIALER)) {
             startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_DIALER), REQ_ROLE);
         }
     }
@@ -435,52 +534,287 @@ public class AdminActivity extends Activity {
         updateStatus();
     }
 
-    // ---------- small builders ----------
+    // =====================================================================
+    // Sound test
+    // =====================================================================
 
-    private void heading(String text) {
-        TextView t = label(text, 26, Ui.YELLOW);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 6));
+    private void testSound(int type, int stream, int percent) {
+        if (testing != null) testing.stop();
+        AudioManager am = getSystemService(AudioManager.class);
+        try {
+            am.setStreamVolume(stream, VolumeGuard.levelFor(am, stream, percent), 0);
+        } catch (Exception ignored) {
+        }
+        testing = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(type));
+        if (testing == null) return;
+        testing.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(stream == AudioManager.STREAM_ALARM
+                        ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .build());
+        testing.play();
+        final Ringtone r = testing;
+        col.postDelayed(r::stop, 3000);
     }
 
-    private TextView label(String text, int sp, int color) {
+    private String timeText(int h, int m) {
+        boolean h24 = sw24 != null ? sw24.isChecked() : Prefs.use24h(this);
+        if (h24) return String.format(Locale.US, "%02d:%02d", h, m);
+        int h12 = h % 12 == 0 ? 12 : h % 12;
+        return String.format(Locale.US, "%d:%02d %s", h12, m, h < 12 ? "AM" : "PM");
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // =====================================================================
+    // Building blocks
+    // =====================================================================
+
+    private int dp(float v) { return Ui.dp(this, v); }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
         TextView t = new TextView(this);
-        t.setText(text);
+        t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
-        col.addView(t, Ui.wrap());
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
 
-    private EditText field(String hint, String value, int inputType) {
+    private GradientDrawable rounded(int color, float radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private GradientDrawable circle(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        d.setStroke(dp(2), Color.WHITE);
+        return d;
+    }
+
+    /** A section heading with a rounded card under it; returns the card. */
+    private LinearLayout section(String title, String subtitle) {
+        TextView h = text(title.toUpperCase(Locale.ROOT), 14, Ui.YELLOW, true);
+        h.setLetterSpacing(0.08f);
+        h.setPadding(dp(4), dp(22), 0, dp(4));
+        col.addView(h, Ui.wrap());
+        if (subtitle != null) {
+            TextView s = text(subtitle, 14, TEXT2, false);
+            s.setPadding(dp(4), 0, 0, dp(8));
+            col.addView(s, Ui.wrap());
+        }
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(CARD, 16));
+        card.setPadding(dp(16), dp(4), dp(16), dp(4));
+        col.addView(card, Ui.wrap());
+        return card;
+    }
+
+    private void divider(LinearLayout parent) {
+        View line = new View(this);
+        line.setBackgroundColor(LINE);
+        parent.addView(line, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1));
+    }
+
+    private void small(LinearLayout parent, String s) {
+        TextView t = text(s, 14, TEXT2, false);
+        t.setPadding(0, dp(12), 0, dp(6));
+        parent.addView(t, Ui.wrap());
+    }
+
+    private TextView pill(String s, int color) {
+        TextView t = text(s, 15, Color.WHITE, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(16), dp(10), dp(16), dp(10));
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), rounded(color, 22), null));
+        t.setClickable(true);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams spaced() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(0, 0, dp(8), 0);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams leftWrap() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(4), 0, dp(12));
+        return lp;
+    }
+
+    private EditText field(LinearLayout parent, String hint, String value, int inputType) {
         EditText e = new EditText(this);
         e.setHint(hint);
         e.setText(value);
         e.setInputType(inputType);
-        e.setTextColor(Ui.WHITE);
-        e.setHintTextColor(0xFF888888);
-        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        col.addView(e, Ui.wrap());
+        e.setTextColor(Color.WHITE);
+        e.setHintTextColor(0xFF7C7C80);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        e.setBackground(rounded(FIELD, 10));
+        e.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = Ui.wrap();
+        lp.setMargins(0, dp(6), 0, dp(2));
+        parent.addView(e, lp);
         return e;
     }
 
-    private CheckBox check(String text, boolean value) {
-        CheckBox cb = new CheckBox(this);
-        cb.setText(text);
-        cb.setChecked(value);
-        cb.setTextColor(Ui.WHITE);
-        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        cb.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
-        col.addView(cb, Ui.wrap());
-        return cb;
+    private Switch styledSwitch(boolean checked) {
+        Switch s = new Switch(this);
+        s.setChecked(checked);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        s.setThumbTintList(new ColorStateList(states, new int[]{Color.WHITE, 0xFFBDBDBD}));
+        s.setTrackTintList(new ColorStateList(states, new int[]{OK, 0xFF48484A}));
+        return s;
     }
 
-    private void button(String text, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        b.setOnClickListener(l);
-        col.addView(b, Ui.wrap());
+    private Switch switchRow(LinearLayout card, String title, String sub, boolean checked) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(text(title, 17, Color.WHITE, true));
+        if (sub != null) texts.addView(text(sub, 14, TEXT2, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Switch s = styledSwitch(checked);
+        row.addView(s);
+        row.setOnClickListener(v -> s.toggle());
+        card.addView(row, Ui.wrap());
+        return s;
+    }
+
+    private void actionRow(LinearLayout card, String title, String sub, View.OnClickListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(14), 0, dp(14));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(text(title, 17, Color.WHITE, true));
+        if (sub != null) texts.addView(text(sub, 14, TEXT2, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(text("›", 26, TEXT2, false));
+        row.setOnClickListener(l);
+        card.addView(row, Ui.wrap());
+    }
+
+    private void statusRow(String title, String sub, boolean ok, View.OnClickListener fix) {
+        if (statusCard.getChildCount() > 0) divider(statusCard);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(12));
+        View dot = new View(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(ok ? OK : BAD);
+        dot.setBackground(d);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(14), dp(14));
+        dl.rightMargin = dp(14);
+        row.addView(dot, dl);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(text(title, 17, Color.WHITE, true));
+        texts.addView(text(sub, 14, TEXT2, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        if (!ok && fix != null) {
+            TextView fixBtn = pill("Fix", Ui.BLUE);
+            fixBtn.setOnClickListener(fix);
+            row.addView(fixBtn);
+        }
+        statusCard.addView(row, Ui.wrap());
+    }
+
+    private SeekBar slider(LinearLayout card, String title, int value) {
+        LinearLayout top = new LinearLayout(this);
+        top.setPadding(0, dp(12), 0, 0);
+        top.addView(text(title, 17, Color.WHITE, true),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView pct = text(value + "%", 17, Ui.YELLOW, true);
+        top.addView(pct);
+        card.addView(top, Ui.wrap());
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(100);
+        bar.setProgress(value);
+        bar.setProgressTintList(ColorStateList.valueOf(Ui.YELLOW));
+        bar.setThumbTintList(ColorStateList.valueOf(Ui.YELLOW));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) { pct.setText(p + "%"); }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        LinearLayout.LayoutParams lp = Ui.wrap();
+        lp.height = dp(44);
+        card.addView(bar, lp);
+        return bar;
+    }
+
+    private GradientDrawable chipBg(boolean on) {
+        GradientDrawable d = rounded(on ? Ui.BLUE : FIELD, 21);
+        if (!on) d.setStroke(dp(1), LINE);
+        return d;
+    }
+
+    private void toggle(View body, TextView arrow) {
+        boolean open = body.getVisibility() != View.VISIBLE;
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        arrow.setRotation(open ? 90 : 0);
+    }
+
+    private interface Action { void run(); }
+
+    private TextWatcher watcher(Action a) {
+        return new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int af) { }
+            @Override public void onTextChanged(CharSequence s, int st, int b, int c) { }
+            @Override public void afterTextChanged(Editable e) { a.run(); }
+        };
+    }
+
+    private interface ColorPicked { void picked(int color); }
+
+    /** A row of colour squares; the chosen one gets a thick white frame. */
+    private void swatches(LinearLayout parent, int[] colors, int selected, ColorPicked onPick) {
+        LinearLayout row = new LinearLayout(this);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(row);
+        int size = dp(40), m = dp(4);
+        List<View> views = new ArrayList<>();
+        for (int color : colors) {
+            View v = new View(this);
+            v.setBackground(swatchShape(color, color == selected));
+            v.setOnClickListener(x -> {
+                for (int k = 0; k < views.size(); k++) {
+                    views.get(k).setBackground(swatchShape(colors[k], views.get(k) == x));
+                }
+                onPick.picked(color);
+            });
+            views.add(v);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMargins(m, m, m, m);
+            row.addView(v, lp);
+        }
+        LinearLayout.LayoutParams lp = Ui.wrap();
+        lp.bottomMargin = dp(10);
+        parent.addView(hs, lp);
+    }
+
+    private GradientDrawable swatchShape(int color, boolean selected) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        d.setStroke(dp(selected ? 4 : 1), selected ? Color.WHITE : 0xFF555555);
+        return d;
     }
 }
