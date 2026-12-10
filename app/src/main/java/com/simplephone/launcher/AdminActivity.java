@@ -89,6 +89,8 @@ public class AdminActivity extends Activity {
         button("3. Allow calls, contacts & notifications", v -> requestPerms());
         button("4. Allow volume control during Do Not Disturb", v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
+        button("5. Close pop-ups when locked: Accessibility > Simple Phone > On", v ->
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
 
         heading("Speed-dial buttons");
         label("Fill in up to 6 people. Empty ones are hidden.", 16, 0xFFBDBDBD);
@@ -370,6 +372,7 @@ public class AdminActivity extends Activity {
                 "Home screen: " + (home ? "YES ✔" : "NO – do step 1") + "\n"
                         + "Phone app: " + (dialer ? "YES ✔" : "NO – do step 2") + "\n"
                         + "Permissions: " + (perms ? "YES ✔" : "NO – do step 3") + "\n"
+                        + "Close pop-ups: " + (PopupCloser.instance != null ? "YES ✔" : "NO – do step 5") + "\n"
                         + "Full lock: " + (Kiosk.isOwner(this) ? "set up ✔" : "not set up (optional)"));
     }
 

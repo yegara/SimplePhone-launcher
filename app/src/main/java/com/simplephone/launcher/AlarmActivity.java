@@ -25,6 +25,9 @@ public class AlarmActivity extends Activity implements CallManager.Listener {
     private static final int SNOOZE_MINUTES = 10;
     private static final long AUTO_STOP_MS = 10 * 60 * 1000L;
 
+    /** True while an alarm is on screen (the phone is not reset when locked). */
+    static volatile boolean ringing;
+
     private MediaPlayer player;
     private Vibrator vibrator;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -32,6 +35,7 @@ public class AlarmActivity extends Activity implements CallManager.Listener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ringing = true;
         setShowWhenLocked(true);
         setTurnScreenOn(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -149,6 +153,7 @@ public class AlarmActivity extends Activity implements CallManager.Listener {
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         stopSound();
+        ringing = false;
         super.onDestroy();
     }
 

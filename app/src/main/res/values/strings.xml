@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="popup_closer_description">When the phone is locked, Simple Phone closes any open pop-up (for example a USSD message) and goes back to its home screen, so it always starts the same way. It does not read or store anything on the screen.</string>
+</resources>

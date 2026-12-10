@@ -117,6 +117,20 @@
             </intent-filter>
         </service>
 
+        <!-- Optional helper: closes pop-ups (USSD etc.) when the phone is locked -->
+        <service
+            android:name=".PopupCloser"
+            android:exported="true"
+            android:label="Simple Phone: close pop-ups when locked"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/popup_closer" />
+        </service>
+
         <!-- Optional "full lock" (device owner) -->
         <receiver
             android:name=".AdminReceiver"

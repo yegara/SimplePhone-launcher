@@ -38,9 +38,18 @@ import java.util.List;
 public class HomeActivity extends Activity implements CallManager.Listener {
     private TextClock clock, date;
     private TextView battery, alarmLine, callBanner, missedText;
-    private LinearLayout missedRow, grid;
+    private LinearLayout missedRow, panel;
+    private AlertDialog pinDialog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable askPinRunnable = this::askPin;
+    /** After 30 seconds without a touch, the contacts list closes and the CALL button returns. */
+    private final Runnable backToStart = this::showCallButton;
+    private static final long IDLE_MS = 30_000;
+
+    /** Screen turned off: go back to the starting screen. */
+    private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { resetToStart(); }
+    };
 
     private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { updateBattery(i); }
@@ -111,9 +120,9 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         missedText = Ui.bigButton(this, "", Ui.ORANGE, Ui.BLACK);
         missedText.setMaxLines(3);
         Ui.onClick(missedText, v -> {
+            String who = Prefs.missedName(this);
             String n = Prefs.missedNumber(this);
-            if (CallHelper.call(this, n)) Prefs.clearMissed(this);
-            refreshMissed();
+            showConfirm(who.isEmpty() ? n : who, n, true);
         });
         TextView clear = Ui.bigButton(this, "✕", Ui.GREY, Ui.WHITE);
         Ui.onClick(clear, v -> {
@@ -126,13 +135,20 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         mrl.height = Ui.dp(this, 120);
         root.addView(missedRow, mrl);
 
-        // --- Speed dial ---
-        grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        root.addView(grid, Ui.weight(true, 4.5f, 0));
+        // --- Bottom area: one big CALL button; the contacts only appear after tapping it ---
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        root.addView(panel, Ui.weight(true, 4.5f, 0));
 
         setContentView(root);
         VolumeGuard.start(this);
+        ScreenWatcher.start(this);
+        IntentFilter off = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenOffReceiver, off, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(screenOffReceiver, off);
+        }
 
         if (!Prefs.setupDone(this)) {
             startActivity(new Intent(this, AdminActivity.class));
@@ -152,7 +168,7 @@ public class HomeActivity extends Activity implements CallManager.Listener {
     protected void onResume() {
         super.onResume();
         applyClockFormat();
-        buildSpeedDial();
+        showCallButton();
         Alarms.scheduleAll(this);
         String next = Alarms.nextText(this);
         alarmLine.setText(next);
@@ -171,6 +187,7 @@ public class HomeActivity extends Activity implements CallManager.Listener {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(askPinRunnable);
+        handler.removeCallbacks(backToStart);
         CallManager.removeListener(this);
         try {
             unregisterReceiver(batteryReceiver);
@@ -184,10 +201,43 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         if (hasFocus) hideStatusBar();
     }
 
-    /** Back does nothing on the home screen. */
+    @Override
+    protected void onDestroy() {
+        try {
+            unregisterReceiver(screenOffReceiver);
+        } catch (Exception ignored) {
+        }
+        super.onDestroy();
+    }
+
+    /** Pressing Home while on this screen also goes back to the start. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        resetToStart();
+    }
+
+    /** Back closes the contacts list; on the start screen it does nothing. */
     @SuppressWarnings("deprecation")
     @Override
-    public void onBackPressed() { }
+    public void onBackPressed() { showCallButton(); }
+
+    /** Any touch restarts the 30-second timer while the contacts list is open. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (handler.hasCallbacks(backToStart)) {
+            handler.removeCallbacks(backToStart);
+            handler.postDelayed(backToStart, IDLE_MS);
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    /** The start state: CALL button showing, no dialogs open. */
+    private void resetToStart() {
+        if (pinDialog != null && pinDialog.isShowing()) pinDialog.dismiss();
+        handler.removeCallbacks(askPinRunnable);
+        showCallButton();
+    }
 
     @Override
     public void onCallStateChanged() {
@@ -202,22 +252,30 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         clock.setTextColor(Prefs.clockColor(this));
     }
 
-    private void buildSpeedDial() {
-        grid.removeAllViews();
-        List<Integer> filled = new ArrayList<>();
-        for (int i = 0; i < Prefs.SLOTS; i++) {
-            if (!Prefs.name(this, i).isEmpty() && !Prefs.number(this, i).isEmpty()) filled.add(i);
-        }
+    /** Start state: one huge CALL button under the clock. */
+    private void showCallButton() {
+        handler.removeCallbacks(backToStart);
+        panel.removeAllViews();
         int m = Ui.dp(this, 6);
-        if (filled.isEmpty()) {
+        if (filledSlots().isEmpty()) {
             TextView t = new TextView(this);
             t.setText("No contacts yet.\nFamily: hold the clock for 3 seconds to set up.");
             t.setTextColor(Ui.WHITE);
             t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
             t.setGravity(Gravity.CENTER);
-            grid.addView(t, Ui.weight(true, 1f, m));
+            panel.addView(t, Ui.weight(true, 1f, m));
             return;
         }
+        TextView call = Ui.bigButton(this, "CALL", Ui.GREEN, Ui.WHITE);
+        Ui.onClick(call, v -> showContacts());
+        panel.addView(call, Ui.weight(true, 1f, m));
+    }
+
+    /** Second step: the contacts. Tapping one calls; BACK (or 30 s idle) returns. */
+    private void showContacts() {
+        panel.removeAllViews();
+        List<Integer> filled = filledSlots();
+        int m = Ui.dp(this, 6);
         int n = filled.size();
         int cols = n <= 3 ? 1 : 2;
         int rows = (n + cols - 1) / cols;
@@ -230,14 +288,48 @@ public class HomeActivity extends Activity implements CallManager.Listener {
                     final int slot = filled.get(k);
                     TextView b = Ui.bigButton(this, Prefs.name(this, slot),
                             Prefs.slotColor(this, slot), Ui.WHITE);
-                    Ui.onClick(b, v -> CallHelper.call(this, Prefs.number(this, slot)));
+                    Ui.onClick(b, v -> {
+                        showCallButton();
+                        CallHelper.call(this, Prefs.number(this, slot));
+                    });
                     row.addView(b, Ui.weight(false, 1f, m));
                 } else {
                     row.addView(new View(this), Ui.weight(false, 1f, m));
                 }
             }
-            grid.addView(row, Ui.weight(true, 1f, 0));
+            panel.addView(row, Ui.weight(true, 1f, 0));
         }
+        addBackButton();
+        handler.postDelayed(backToStart, IDLE_MS);
+    }
+
+    /** Missed-call bar tapped: ask first, with one big button, instead of calling at once. */
+    private void showConfirm(String who, String number, boolean clearMissed) {
+        panel.removeAllViews();
+        int m = Ui.dp(this, 6);
+        TextView b = Ui.bigButton(this, "CALL " + who, Ui.GREEN, Ui.WHITE);
+        Ui.onClick(b, v -> {
+            showCallButton();
+            if (CallHelper.call(this, number) && clearMissed) Prefs.clearMissed(this);
+            refreshMissed();
+        });
+        panel.addView(b, Ui.weight(true, 2f, m));
+        addBackButton();
+        handler.postDelayed(backToStart, IDLE_MS);
+    }
+
+    private void addBackButton() {
+        TextView back = Ui.bigButton(this, "BACK", Ui.GREY, Ui.WHITE);
+        Ui.onClick(back, v -> showCallButton());
+        panel.addView(back, Ui.weight(true, 0.6f, Ui.dp(this, 6)));
+    }
+
+    private List<Integer> filledSlots() {
+        List<Integer> filled = new ArrayList<>();
+        for (int i = 0; i < Prefs.SLOTS; i++) {
+            if (!Prefs.name(this, i).isEmpty() && !Prefs.number(this, i).isEmpty()) filled.add(i);
+        }
+        return filled;
     }
 
     private void refreshMissed() {
@@ -249,7 +341,7 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         String who = Prefs.missedName(this);
         if (who.isEmpty()) who = number;
         String time = DateFormat.getTimeFormat(this).format(new java.util.Date(Prefs.missedTime(this)));
-        missedText.setText("MISSED CALL: " + who + " (" + time + ")\nTAP TO CALL BACK");
+        missedText.setText("MISSED CALL: " + who + " (" + time + ")");
         missedRow.setVisibility(View.VISIBLE);
     }
 
@@ -291,7 +383,7 @@ public class HomeActivity extends Activity implements CallManager.Listener {
         in.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         in.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
         in.setGravity(Gravity.CENTER);
-        new AlertDialog.Builder(this)
+        pinDialog = new AlertDialog.Builder(this)
                 .setTitle("Family PIN")
                 .setView(in)
                 .setPositiveButton("OK", (d, w) -> {
@@ -302,6 +394,7 @@ public class HomeActivity extends Activity implements CallManager.Listener {
                     }
                 })
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create();
+        pinDialog.show();
     }
 }
